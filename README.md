@@ -10,6 +10,21 @@ Upload the whole folder to any web server (e.g. AHY dev) and open `index.html`. 
 - User sign-in code: **246810**
 - Admin sign-in code: **135790**
 
+## Access-code gate (whole demo)
+Every page is covered by `gate.js`, which shows a code screen before any page content is shown.
+It is not a real security control (anyone with the file can read the hash and brute-force offline) —
+it's only meant to keep the demo link from being casually stumbled on.
+
+**To change the access code:**
+1. Pick a new code and compute its SHA-256 hash. In a terminal:
+   ```
+   printf '%s' 'your-new-code' | shasum -a 256
+   ```
+   (or, in a browser console: `crypto.subtle.digest('SHA-256', new TextEncoder().encode('your-new-code')).then(b => console.log([...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join('')))`)
+2. Open `gate.js` and replace the value of `CODE_HASH` near the top with the new hash.
+3. That's it — no other file needs to change. Visitors who unlocked with the old code will be asked
+   again next time their `ahy_gate` localStorage key is cleared or they use a different browser/device.
+
 ## Before presenting
 Open the Admin portal (footer link "Admin portal", or `admin-login.html`) → **Reset demo** → **Reset demo data**.
 
