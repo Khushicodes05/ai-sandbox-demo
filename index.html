@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>AI Sandbox POC</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script>if (location.hash === "#admin") location.replace("admin-login.html");</script>
+</head>
+<body data-crumb="Overview">
+<header id="header"></header>
+<main class="wrap stack">
+
+  <div class="page-head">
+    <div>
+      <div class="eyebrow-id">sandbox / overview</div>
+      <h1 style="margin:0"><span data-bank>UBI</span> AI Sandbox</h1>
+      <p class="muted">A separate test environment where teams try AI on copies of the bank's systems, using only fake data.</p>
+    </div>
+    <span class="spacer"></span>
+    <div class="row"><a class="btn btn-outline" href="workspace.html">Open my workspace</a>
+      <a class="btn btn-primary" href="request.html">Request access</a></div>
+  </div>
+
+  <div id="mystatus"></div>
+
+  <section class="map" aria-label="How the sandbox is laid out">
+    <div class="col india">
+      <div class="col-h"><span>Separate areas · fake data only</span></div>
+      <div id="zones" style="display:grid;gap:.5rem"></div>
+    </div>
+    <div class="col india">
+      <div class="col-h"><span>Single checkpoint</span></div>
+      <div class="gate">
+        <b>AI gateway</b>
+        <span>login and access</span>
+        <span>usage limit</span>
+        <span>personal data check</span>
+        <span>gate pass issued</span>
+        <span>answer checked</span>
+        <span>recorded in audit log</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="grid grid-4" id="stats"></div>
+
+  <section class="stack">
+    <h2 style="margin:0">How access works</h2>
+    <div class="journey">
+      <div><strong>Request access</strong><span class="muted small">Say who you are and what you want to test.</span></div>
+      <div><strong>Admin approves</strong><span class="muted small">The sandbox admin reviews every request.</span></div>
+      <div><strong>Get your key</strong><span class="muted small">A personal link that opens only your areas and expires.</span></div>
+      <div><strong>Work in your area</strong><span class="muted small">Use AI features with fake data. Every request is checked.</span></div>
+      <div><strong>Leave cleanly</strong><span class="muted small">Key revoked, area wiped, written confirmation.</span></div>
+    </div>
+  </section>
+
+  <section class="grid grid-4">
+    <div class="card"><h3>Fake data only</h3><p class="muted small" style="margin:0">Real customer data is never used. Anything that looks real is blocked or quarantined.</p></div>
+    <div class="card"><h3>One checkpoint</h3><p class="muted small" style="margin:0">Every AI request passes the gateway: checked, limited, costed and recorded.</p></div>
+    <div class="card"><h3>Separate areas</h3><p class="muted small" style="margin:0">Each team or partner works in its own area. Nothing moves between them.</p></div>
+    <div class="card"><h3>Full audit trail</h3><p class="muted small" style="margin:0">Who did what and when, kept in India. Records cannot be changed.</p></div>
+  </section>
+
+</main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  renderHeader("home");
+  const mine = myRequest();
+  if (mine) {
+    const box = document.getElementById("mystatus");
+    if (mine.status === "pending") box.innerHTML = `<div class="notice notice-warn row"><span><strong>Your request ${mine.id} is waiting for the admin's approval.</strong> This updates by itself once it's decided.</span><span class="spacer"></span><a class="btn btn-outline btn-sm" href="access.html?id=${mine.id}">View request</a></div>`;
+    else if (mine.status === "approved") box.innerHTML = `<div class="notice notice-ok row"><span><strong>Your request ${mine.id} has been approved.</strong> Your area is ready.</span><span class="spacer"></span><a class="btn btn-accent btn-sm" href="workspace.html">Open my workspace</a></div>`;
+    else if (mine.status === "rejected") box.innerHTML = `<div class="notice notice-bad row"><span><strong>Your request ${mine.id} was not approved.</strong></span><span class="spacer"></span><a class="btn btn-outline btn-sm" href="request.html">Send a new request</a></div>`;
+    window.addEventListener("storage", () => location.reload());
+  }
+  document.getElementById("zones").innerHTML = AREAS.map(a => `
+    <div class="zone ${a.ready ? "" : "off"}">
+      <span class="dot ${a.ready ? "" : "grey"}"></span>
+      <span><strong>${a.name}</strong><br><span class="muted small">${a.featureName}${a.ready ? "" : " · not in this demo"}</span></span>
+      <span class="ns">${nsOf(a)}</span>
+    </div>`).join("") + `
+    <div class="zone"><span class="dot amber"></span><span><strong>Partners</strong><br><span class="muted small">One separate area per partner</span></span><span class="ns">${nsOf({ ns: "x-partner" })}-*</span></div>`;
+
+  const reqs = getRequests();
+  const audit = getAudit();
+  const ai = audit.filter(l => l.action.startsWith("AI request:")).length;
+  const blocked = audit.filter(l => l.action.startsWith("AI request blocked")).length;
+  document.getElementById("stats").innerHTML = [
+    ["Active areas", reqs.filter(r => r.status === "approved").length, "teams and partners working now"],
+    ["AI requests", ai, "passed through the gateway"],
+    ["Blocked at the gateway", blocked, "personal data or usage limit"],
+    ["Real customer records", 0, "by design"]
+  ].map(([l, n, s]) => `<div class="stat"><div class="lbl">${l}</div><div class="num">${n}</div><div class="lbl">${s}</div></div>`).join("");
+}
+</script>
+</body>
+</html>

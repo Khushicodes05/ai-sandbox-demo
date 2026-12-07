@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>My workspace · {bank} AI Sandbox</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header"></header>
+<main class="wrap stack" id="content"></main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  renderHeader("workspace");
+  const box = document.getElementById("content");
+  const s = getSession();
+
+  if (s.state !== "ok") {
+    box.innerHTML = noAccessHTML(s);
+    if (s.state === "pending") window.addEventListener("storage", () => location.reload());
+    if (s.state === "mfa") bindMfa(s.req.token);
+    if (s.state === "ended") bindConfirmation();
+  } else {
+    const r = s.req;
+    const daysLeft = Math.max(0, Math.ceil((r.expires - Date.now()) / 86400000));
+    const mine = AREAS.filter(a => r.areas.includes(a.id));
+    const others = AREAS.filter(a => !r.areas.includes(a.id));
+    const datasets = Store.get("datasets", []).filter(d => d.req === r.id);
+
+    box.innerHTML = `
+
+      <div class="row">
+        <div><div class="eyebrow-id">sandbox / ${esc(r.id)} / workspace</div><h1 style="margin:0">Welcome, ${esc(r.name)}</h1>
+          <p class="muted" style="margin:.25rem 0 0">${esc(r.team)} · ${esc(r.type)}</p></div>
+        <span class="spacer"></span>
+        <button class="btn btn-danger" id="end">End my access</button>
+      </div>
+
+      <div class="grid grid-4">
+        <div class="stat"><div class="lbl">Your area</div><div class="num" style="font-size:1.05rem">${esc(r.id)}</div><div class="lbl">Separate from all other users</div></div>
+        <div class="stat"><div class="lbl">Access to</div><div class="num">${mine.length}</div><div class="lbl">banking area${mine.length > 1 ? "s" : ""}</div></div>
+        <div class="stat"><div class="lbl">Access ends in</div><div class="num">${daysLeft} days</div><div class="lbl">on ${fmtDate(r.expires)}</div></div>
+        <div class="stat"><div class="lbl">Daily AI limit</div><div class="num">${getAI().dailyLimit}</div><div class="lbl">requests per area, set by admin</div></div>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="card stack">
+          <h3 style="margin:0">Your access key</h3>
+          <div class="linkbox"><span style="flex:1">${esc(r.token)}</span><span class="pill pill-ok">Active</span></div>
+          <p class="muted small" style="margin:0">This is the digital key inside your link. It only opens ${mine.map(a => a.name).join(", ")}, and stops working on ${fmtDate(r.expires)}. In the real system you never see it: you sign in with ${esc(getBank().name)}'s login and two-step verification, and the key is kept in a secure vault.</p>
+        </div>
+        <div class="card stack">
+          <h3 style="margin:0">Your test data</h3>
+          <p class="muted small" style="margin:0">Your area comes with fake customers and transactions. You can create more fake data, or check your own test file before loading it.</p>
+          <p class="small" style="margin:0">${datasets.length ? datasets.length + " extra dataset" + (datasets.length > 1 ? "s" : "") + " created" : "Starting data: sample fake customers and transactions"}</p>
+          <div><a class="btn btn-outline btn-sm" href="data.html">Manage test data</a></div>
+        </div>
+      </div>
+      ${r.ownIP ? `<div class="notice notice-info small"><strong>Your declared material:</strong> ${esc(r.ownIP)}. It's kept in a separate space and stays yours.</div>` : ""}
+
+      <section class="stack">
+        <h2>Your AI features</h2>
+        <div class="grid grid-3">${mine.map(a => featureCard(a, true)).join("")}</div>
+      </section>
+
+      ${others.length ? `<section class="stack">
+        <h2>Not in your access</h2>
+        <p class="muted small" style="margin:0">Request access again to add these areas.</p>
+        <div class="grid grid-3">${others.map(a => featureCard(a, false)).join("")}</div>
+      </section>` : ""}`;
+
+    const endBtn = document.getElementById("end");
+    endBtn.onclick = () => {
+      if (!endBtn.dataset.sure) { endBtn.dataset.sure = "1"; endBtn.textContent = "Click again to end access and wipe your area"; return; }
+      const list = getRequests();
+      const x = list.find(q => q.id === r.id);
+      x.status = "revoked";
+      saveRequests(list);
+      Store.set("datasets", Store.get("datasets", []).filter(d => d.req !== r.id));
+      addAudit(r.name, "Ended access: credentials revoked, area wiped, records archived (" + r.id + ")", r.areas.map(areaName).join(", "), "Success");
+      renderHeader("workspace");
+      box.innerHTML = `<div class="card stack" style="max-width:640px;margin:2rem auto">
+        <h2>Your access has ended</h2>
+        <ol class="muted" style="margin:0;padding-left:1.2rem">
+          <li>Access key revoked</li>
+          <li>Your area and its fake data wiped</li>
+          <li>Checked that nothing is left behind</li>
+          <li>Your activity records archived in the audit log</li>
+          <li>Written confirmation from you (below)</li>
+        </ol>
+        ${confirmationHTML(x)}</div>`;
+      bindConfirmation();
+    };
+  }
+
+  function featureCard(a, allowed) {
+    let action;
+    if (!a.ready) action = '<span class="pill pill-grey">Not in this demo</span>';
+    else if (allowed) action = `<a class="btn btn-primary btn-sm" href="${a.feature}">Open</a>`;
+    else action = '<span class="pill pill-grey">No access</span>';
+    return `<div class="card feature ${allowed && a.ready ? "" : "locked"}">
+      <div class="row" style="gap:.4rem"><span class="muted small">${a.name}</span><span class="spacer"></span><span class="ns">${nsOf(a)}</span></div>
+      <h3 style="margin:0">${a.featureName}</h3>
+      <p class="muted small" style="margin:0">${a.desc}</p>
+      ${allowed && a.ready ? `<span class="muted small">AI model: ${getAI().models[a.id]}</span>` : ""}
+      <span class="spacer"></span><div>${action}</div></div>`;
+  }
+}
+</script>
+</body>
+</html>

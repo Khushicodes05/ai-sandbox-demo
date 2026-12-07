@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Unusual activity detection · {bank} AI Sandbox</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header"></header>
+<main class="wrap stack" id="content"></main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  renderHeader("cbs");
+  const box = document.getElementById("content");
+  const s = getSession();
+  const inr = n => "₹" + Math.abs(n).toLocaleString("en-IN");
+
+  /* Fake core banking entries for one day. dr = debit, cr = credit. flag: "high" | "review" | "" */
+  const ENTRIES = [
+    { id: "GL-88101", time: "09:02", acct: "SYN-ACC-90412", type: "Cash deposit", dr: 0, cr: 49000, flag: "review",
+      reason: "Third cash deposit of ₹49,000 this week, each just below ₹50,000. Splitting deposits like this can be a way to avoid reporting checks." },
+    { id: "GL-88102", time: "09:15", acct: "SYN-ACC-90412", type: "Cash deposit", dr: 0, cr: 49000, flag: "review",
+      reason: "Same pattern as GL-88101, on the same account." },
+    { id: "GL-88103", time: "10:40", acct: "SYN-ACC-77310", type: "Salary credit", dr: 0, cr: 72500, flag: "", reason: "Regular monthly salary." },
+    { id: "GL-88104", time: "11:05", acct: "SYN-ACC-55021", type: "Withdrawal", dr: 380000, cr: 0, flag: "high",
+      reason: "Account had no activity for 26 months, then ₹3,80,000 withdrawn the day after the mobile number was changed." },
+    { id: "GL-88105", time: "12:20", acct: "SYN-ACC-77310", type: "Loan EMI", dr: 18400, cr: 0, flag: "", reason: "Scheduled EMI, same amount every month." },
+    { id: "GL-88106", time: "14:47", acct: "SYN-ACC-31877", type: "Fund transfer", dr: 15000, cr: 0, flag: "", reason: "Normal amount for this account." },
+    { id: "GL-88107", time: "03:12", acct: "SYN-ACC-64090", type: "Manual adjustment", dr: 125000, cr: 0, flag: "high",
+      reason: "Manual entry posted at 3:12 am outside batch hours, with no matching credit entry. The ledger does not balance because of it." },
+    { id: "GL-88108", time: "16:30", acct: "SYN-ACC-31877", type: "Interest credit", dr: 0, cr: 412, flag: "", reason: "Quarterly interest, matches the rate." }
+  ];
+
+  if (s.state !== "ok") {
+    box.innerHTML = noAccessHTML(s);
+    if (s.state === "mfa") bindMfa(s.req.token);
+    if (s.state === "ended") bindConfirmation();
+  }
+  else if (!s.req.areas.includes("cbs")) box.innerHTML = notInScopeHTML(s, "Core Banking");
+  else render();
+
+  function rowHTML(e, scored, res) {
+    const pill = !scored ? '<span class="muted small">Not checked yet</span>'
+      : e.flag === "high" ? '<span class="pill pill-bad">Unusual</span>' : e.flag === "review" ? '<span class="pill pill-warn">Review</span>' : '<span class="pill pill-ok">Normal</span>';
+    return `<tr class="${scored && e.flag === "high" ? "flag-row" : scored && e.flag === "review" ? "review-row" : ""}">
+      <td class="small mono" style="white-space:nowrap">${e.id}<div class="detail">${e.time}</div></td>
+      <td class="small mono" style="white-space:nowrap">${e.acct}</td>
+      <td>${e.type}</td>
+      <td class="score" style="white-space:nowrap">${e.dr ? inr(e.dr) : "–"}</td>
+      <td class="score" style="white-space:nowrap">${e.cr ? inr(e.cr) : "–"}</td>
+      <td>${pill}${scored && e.flag ? `<div class="small" style="margin-top:.3rem">${e.reason}</div><div class="detail mono">trace: ${res.reqId} · ${res.model}</div>` : ""}</td></tr>`;
+  }
+
+  function render() {
+    box.innerHTML = `
+      <div><a href="workspace.html" class="small">← My workspace</a>
+        <div class="eyebrow-id" style="margin-top:.4rem">${esc(nsOf(AREAS.find(a => a.id === "cbs")))} / anomaly-detection</div>
+        <h1 style="margin:0">Unusual activity detection</h1>
+        <p class="muted">Core Banking · The AI checks a day of fake ledger entries, flags anything unusual and explains why. This area runs on ${esc(getBank().name)}'s own servers.</p></div>
+      <div class="split">
+        <div class="card stack">
+          <div class="row"><h3 style="margin:0">Ledger entries, 2 Dec (fake)</h3><span class="spacer"></span>
+            <button class="btn btn-primary" id="run">Check with AI</button></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Entry</th><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th><th>AI result</th></tr></thead>
+            <tbody id="rows">${ENTRIES.map(e => rowHTML(e, false)).join("")}</tbody>
+          </table></div>
+        </div>
+        <div class="stack">
+          ${gatewayPanelHTML()}
+          <div class="card small" id="summary"><h3>Ledger check</h3><p class="muted" style="margin:0">Click "Check with AI" to see the results.</p></div>
+        </div>
+      </div>`;
+    document.getElementById("run").onclick = check;
+  }
+
+  async function check() {
+    const btn = document.getElementById("run");
+    btn.disabled = true; btn.textContent = "Checking...";
+    const text = ENTRIES.map(e => `${e.id} ${e.acct} ${e.type} ${e.dr} ${e.cr}`).join("\n");
+    const res = await runGateway(text, "cbs", s.req.name, "unusual activity check (" + ENTRIES.length + " ledger entries)", 3100);
+    if (res.blocked) { btn.disabled = false; btn.textContent = "Check with AI"; return; }
+    const order = { high: 0, review: 1, "": 2 };
+    document.getElementById("rows").innerHTML = [...ENTRIES].sort((a, b) => order[a.flag] - order[b.flag]).map(e => rowHTML(e, true, res)).join("");
+    const high = ENTRIES.filter(e => e.flag === "high").length, review = ENTRIES.filter(e => e.flag === "review").length;
+    document.getElementById("summary").innerHTML = `<h3>Ledger check</h3>
+      <dl class="kv">
+        <dt>Entries checked</dt><dd>${ENTRIES.length}</dd>
+        <dt>Unusual</dt><dd><strong>${high}</strong></dd>
+        <dt>To review</dt><dd>${review}</dd>
+        <dt>Ledger check</dt><dd><span class="pill pill-bad">Mismatch</span> GL-88107 has no matching credit entry</dd>
+        <dt>Check time</dt><dd>1.4 s (sample)</dd>
+      </dl>
+      <p class="muted" style="margin:.7rem 0 0">In the real sandbox, these results are compared with known answers to measure accuracy, and the check time is measured against targets agreed with ${esc(getBank().name)}.</p>`;
+    btn.textContent = "Checked";
+  }
+}
+</script>
+</body>
+</html>

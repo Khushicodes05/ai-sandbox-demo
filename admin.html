@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Admin portal · {bank} AI Sandbox</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script>try{if(!JSON.parse(localStorage.getItem("sbx_admin")))location.replace("admin-login.html")}catch(e){location.replace("admin-login.html")}</script>
+</head>
+<body>
+<header id="header"></header>
+<main class="wrap stack">
+  <div class="page-head"><div><div class="eyebrow-id">admin / <span id="tabid">overview</span></div><h1 id="tabtitle" style="margin:0">Overview</h1>
+    <p class="muted" id="tabsub"></p></div></div>
+  <div class="tabs" id="tabs"></div>
+  <div id="panel" class="stack"></div>
+</main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  if (!Store.get("admin", false)) location.href = "admin-login.html";
+  seedData();
+
+  const TABS = [
+    ["overview", "Overview"], ["requests", "Access requests"], ["alerts", "Alerts"], ["audit", "Audit log"],
+    ["ai", "AI settings"], ["security", "Security"], ["rights", "Customer data"], ["reports", "Reports"], ["settings", "Reset demo"]
+  ];
+  let tab = (location.hash || "#overview").slice(1);
+  if (!TABS.some(t => t[0] === tab)) tab = "overview";
+  let auditFilter = "all";
+
+  function tabsHTML() {
+    const pending = getRequests().filter(r => r.status === "pending").length;
+    const open = Store.get("alerts", []).filter(a => a.status === "Open").length;
+    document.getElementById("tabs").innerHTML = TABS.map(([k, l]) => {
+      const n = k === "requests" ? pending : k === "alerts" ? open : 0;
+      return `<button data-t="${k}" class="${k === tab ? "active" : ""}">${l}${n ? `<span class="count">${n}</span>` : ""}</button>`;
+    }).join("");
+    document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { tab = b.dataset.t; history.replaceState(null, "", "#" + tab); render(); });
+  }
+
+  function statusPill(r) {
+    const map = { pending: ["pill-warn", "Pending"], approved: ["pill-ok", "Active"], revoked: ["pill-grey", "Ended"],
+      expired: ["pill-grey", "Expired"], suspended: ["pill-bad", "Suspended"], rejected: ["pill-grey", "Rejected"] };
+    const [c, l] = map[r.status] || ["pill-grey", r.status];
+    return `<span class="pill ${c}">${l}</span>`;
+  }
+  const isAI = l => l.action.startsWith("AI request");
+  const ended = () => getRequests().filter(r => r.status === "revoked" || r.status === "expired").map(r => r.name);
+
+  /* ---------- Panels ---------- */
+  const P = {};
+
+  P.overview = () => {
+    const reqs = getRequests(), log = getAudit(), alerts = Store.get("alerts", []);
+    const ai = log.filter(l => l.action.startsWith("AI request:"));
+    const blocked = log.filter(l => l.action.startsWith("AI request blocked"));
+    const tokens = ai.reduce((s, l) => s + (l.tokens || 0), 0);
+    return `
+      <div class="grid grid-3">
+        ${stat("Active users", reqs.filter(r => r.status === "approved").length, "with a valid access key")}
+        ${stat("Waiting for approval", reqs.filter(r => r.status === "pending").length, "access requests")}
+        ${stat("AI requests", ai.length, "allowed through the AI gateway")}
+        ${stat("Blocked requests", blocked.length, "stopped by the gateway (personal data or limit)")}
+        ${stat("Open alerts", alerts.filter(a => a.status === "Open").length, "need a response")}
+        ${stat("AI usage", tokens.toLocaleString("en-IN") + " tokens", "used by allowed AI requests")}
+      </div>
+`;
+  };
+  const stat = (l, n, sub) => `<div class="stat"><div class="lbl">${l}</div><div class="num">${n}</div><div class="lbl">${sub}</div></div>`;
+
+  P.requests = () => `<div class="card stack">
+    <div class="table-wrap"><table>
+      <thead><tr><th>Request</th><th>Requested by</th><th>Areas and purpose</th><th>Status</th><th>Access ends</th><th>Offboarding</th><th></th></tr></thead>
+      <tbody>${[...getRequests()].reverse().map(r => `<tr>
+        <td style="white-space:nowrap"><strong>${r.id}</strong><div class="detail">${esc(r.type)}</div></td>
+        <td>${esc(r.name)}<div class="detail">${esc(r.team)}<br>${esc(r.email || "")}</div></td>
+        <td class="small">${r.areas.map(areaName).join(", ")}<div class="detail">${esc(r.purpose || "")}${r.ownIP ? "<br><strong>Declared own material:</strong> " + esc(r.ownIP) : ""}</div></td>
+        <td>${statusPill(r)}</td>
+        <td class="small" style="white-space:nowrap">${r.expires ? fmtDate(r.expires) : "–"}</td>
+        <td class="small">${r.status === "revoked" || r.status === "expired"
+            ? (r.confirmation ? '<span class="pill pill-ok">Confirmation received</span>' : '<span class="pill pill-warn">Awaiting written confirmation</span>') : "–"}</td>
+        <td><div class="row" style="gap:.4rem">${actions(r)}</div></td></tr>`).join("")}</tbody>
+    </table></div></div>`;
+
+  function actions(r) {
+    if (r.status === "pending") return `<button class="btn btn-accent btn-sm" data-act="approve" data-id="${r.id}">Approve</button>
+      <button class="btn btn-outline btn-sm" data-act="reject" data-id="${r.id}">Reject</button>`;
+    if (r.status === "approved") return `<button class="btn btn-outline btn-sm" data-act="expire" data-id="${r.id}">Simulate expiry</button>
+      <button class="btn btn-danger btn-sm" data-act="revoke" data-id="${r.id}">Revoke and wipe</button>`;
+    if (r.status === "suspended") return `<button class="btn btn-outline btn-sm" data-act="reinstate" data-id="${r.id}">Reinstate</button>
+      <button class="btn btn-danger btn-sm" data-act="revoke" data-id="${r.id}">Revoke and wipe</button>`;
+    return "";
+  }
+
+  P.alerts = () => {
+    const list = Store.get("alerts", []);
+    return `<div class="card stack">
+      <p class="muted small" style="margin:0">Raised automatically by the sandbox. If an alert turns out to involve real customer data, ${esc(getBank().name)} must tell RBI within 6 hours.</p>
+      ${list.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>Time</th><th>Alert</th><th>Who / area</th><th>Automatic action</th><th>Notified</th><th>Status</th></tr></thead>
+        <tbody>${list.map((a, i) => ({ a, i })).reverse().map(({ a, i }) => `<tr>
+          <td class="small" style="white-space:nowrap">${fmtTime(a.ts)}</td>
+          <td><strong>${esc(a.type)}</strong></td>
+          <td class="small">${esc(a.who)}<div class="detail">${esc(a.area)}</div></td>
+          <td class="small">${esc(a.action)}</td>
+          <td class="small">${esc(a.notified)}</td>
+          <td>${a.status === "Open" ? `<span class="pill pill-bad">Open</span><div style="margin-top:.4rem"><button class="btn btn-outline btn-sm" data-close="${i}">Close: test data only</button></div>`
+            : `<span class="pill pill-grey">${esc(a.status)}</span>`}</td></tr>`).join("")}</tbody></table></div>`
+        : '<p class="muted">No alerts.</p>'}</div>`;
+  };
+
+  P.audit = () => {
+    const endedNames = ended();
+    const filters = { all: () => true, ai: l => isAI(l) && l.outcome === "Allowed", blocked: l => l.outcome === "Blocked",
+      access: l => /access|Approved|Revoked|Signed in|confirmation|Reinstated|Rejected/i.test(l.action), archived: l => endedNames.includes(l.actor) };
+    const rows = getAudit().filter(filters[auditFilter]).reverse();
+    return `<div class="card stack">
+      <div class="row"><p class="muted small" style="margin:0">Every action is recorded and cannot be changed or deleted. Records are kept for 12 months, stored in India and sent live to ${esc(getBank().name)}'s security monitoring (SIEM). AI requests store a fingerprint of the question, never the question itself.</p></div>
+      <div class="row"><label for="af" style="margin:0">Show</label>
+        <select id="af" style="width:auto">
+          <option value="all">All records</option><option value="ai">AI requests</option><option value="blocked">Blocked</option>
+          <option value="access">Access changes</option><option value="archived">Archive: users whose access has ended</option>
+        </select><span class="muted small">${rows.length} record${rows.length === 1 ? "" : "s"}</span></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Area</th><th>Result</th><th>Source IP</th></tr></thead>
+        <tbody>${rows.map(l => `<tr>
+          <td class="small" style="white-space:nowrap">${fmtTime(l.ts)}</td>
+          <td class="small">${esc(l.actor)}</td>
+          <td>${esc(l.action)}${l.model ? `<div class="detail">${esc(l.reqId || "")} · ${esc(l.model)} · ${l.tokens} tokens · ${(l.latency / 1000).toFixed(1)} s · fingerprint ${esc(l.hash)}</div>` : ""}</td>
+          <td class="small">${esc(l.area)}</td>
+          <td>${l.outcome === "Blocked" ? '<span class="pill pill-bad">Blocked</span>' : l.outcome === "Pending" ? '<span class="pill pill-warn">Pending</span>' : '<span class="pill pill-ok">' + esc(l.outcome) + "</span>"}</td>
+          <td class="small">${esc(l.ip || "")}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">No records for this filter.</td></tr>'}</tbody>
+      </table></div></div>`;
+  };
+
+  P.ai = () => {
+    const ai = getAI();
+    const models = ["Claude Haiku 4.5", "Claude Sonnet 4.6", "Claude Opus 4.7"];
+    return `<div class="card stack">
+      <h2 style="margin:0">Model for each use case</h2>
+      <p class="muted small" style="margin:0">Haiku is fastest and cheapest, Sonnet suits high volume, Opus handles complex reasoning. Switching here changes the model without changing the apps.</p>
+      <div class="grid grid-3">${AREAS.map(a => `<div class="field" style="margin:0"><label for="m-${a.id}">${a.featureName}<span class="muted small"> · ${a.name}</span></label>
+        <select id="m-${a.id}">${models.map(m => `<option ${ai.models[a.id] === m ? "selected" : ""}>${m}</option>`).join("")}</select></div>`).join("")}</div>
+      <h2 style="margin:.5rem 0 0">Usage limit</h2>
+      <div class="field" style="margin:0;max-width:320px"><label for="limit">AI requests per area per day</label>
+        <select id="limit">${[3, 20, 50, 100].map(n => `<option ${ai.dailyLimit === n ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <div class="hint">Set it to 3 to show the gateway blocking an area that goes over the limit.</div></div>
+      <div class="row"><button class="btn btn-primary" id="save-ai">Save AI settings</button><span id="ai-ok" class="pill pill-ok" hidden>Saved</span></div></div>`;
+  };
+
+  P.security = () => {
+    const SECRETS = [
+      ["AI access key (Claude)", "Every 90 days, or at once if exposed", "AI gateway only"],
+      ["Area system keys", "Every 24 hours, automatically", "Each area's own system only"],
+      ["User and partner logins", "Every 90 days", "The user, for their own area only"],
+      ["Test database logins", "New for every session", "Fake data system only"],
+      ["Security certificates", "Every 30 days, automatically", "Infrastructure team"],
+      ["Personal data scanner key", "Every 30 days", "AI gateway only"]
+    ];
+    const rot = Store.get("rotations", {});
+    return `<div class="grid grid-2" style="align-items:start">
+      <div class="card stack"><h2 style="margin:0">Where everything runs</h2>
+        <dl class="kv">
+          <dt>Cloud region</dt><dd>India (AWS Mumbai or Azure Central India)</dd>
+          <dt>Core Banking area</dt><dd>${esc(getBank().name)}'s own servers</dd>
+          <dt>Link between them</dt><dd>Private, encrypted (Direct Connect / ExpressRoute)</dd>
+          <dt>What leaves India</dt><dd>Only AI questions that passed the personal data check</dd>
+          <dt>Stored data</dt><dd>Encrypted (AES-256) with keys ${esc(getBank().name)} controls</dd>
+          <dt>Data in transit</dt><dd>TLS 1.2 or higher (older versions switched off)</dd>
+          <dt>Sign-in</dt><dd>Two-step verification for everyone, admins included</dd>
+          <dt>Security monitoring</dt><dd>Audit records sent live to the SIEM</dd>
+          <dt>Infrastructure</dt><dd>Written as code (Terraform), so it can be rebuilt or moved to another cloud</dd>
+        </dl>
+        <p class="muted small" style="margin:0">Sample status for the demo.</p></div>
+      <div class="card stack"><h2 style="margin:0">Keys and passwords</h2>
+        <p class="muted small" style="margin:0">All kept in a secure vault, never in code. Changed automatically on a schedule.</p>
+        <div class="table-wrap"><table><thead><tr><th>Key</th><th>Changed</th><th>Who can use it</th><th></th></tr></thead>
+          <tbody>${SECRETS.map(([k, r, w], i) => `<tr><td>${k}${rot[i] ? `<div class="detail">Last changed ${fmtTime(rot[i])}</div>` : ""}</td><td class="small">${r}</td><td class="small">${w}</td>
+            <td><button class="btn btn-outline btn-sm" data-rotate="${i}" data-name="${k}">Change now</button></td></tr>`).join("")}</tbody></table></div></div>
+    </div>`;
+  };
+
+  P.rights = () => {
+    const logs = Store.get("ailogs", []), consent = Store.get("consent", []);
+    const customers = [...new Set(["Priya Nair", ...logs.map(l => l.customer)])];
+    return `<div class="grid grid-2" style="align-items:start">
+      <div class="card stack"><h2 style="margin:0">Erase a customer's data</h2>
+        <p class="muted small" style="margin:0">Under India's data protection law, a customer can ask for their data to be deleted. This removes their AI conversations. The audit log keeps only fingerprints, so it never holds their words.</p>
+        <div class="table-wrap"><table><thead><tr><th>Customer (fake)</th><th>AI records held</th><th></th></tr></thead>
+          <tbody>${customers.map(c => { const n = logs.filter(l => l.customer === c).length; return `<tr><td>${esc(c)}</td><td>${n}</td>
+            <td>${n ? `<button class="btn btn-danger btn-sm" data-erase="${esc(c)}">Erase</button>` : '<span class="pill pill-grey">Nothing held</span>'}</td></tr>`; }).join("")}</tbody></table></div>
+        <h3 style="margin:.5rem 0 0">How long data is kept</h3>
+        <ul class="muted small" style="margin:0;padding-left:1.1rem"><li>AI conversations: 12 months, or until erased</li><li>Audit records: 12 months, cannot be changed</li><li>Fake data: wiped when an area is closed</li><li>Consent records: for the customer relationship plus 3 years</li></ul></div>
+      <div class="card stack"><h2 style="margin:0">Consent record</h2>
+        <p class="muted small" style="margin:0">Customers agree separately for each AI use and can opt out at any time. Every choice is recorded.</p>
+        <div class="table-wrap"><table><thead><tr><th>Time</th><th>Customer</th><th>AI use</th><th>Choice</th></tr></thead>
+          <tbody>${[...consent].reverse().map(c => `<tr><td class="small" style="white-space:nowrap">${fmtTime(c.ts)}</td><td>${esc(c.customer)}</td><td class="small">${esc(c.useCase)}</td>
+            <td><span class="pill ${c.choice === "Agreed" ? "pill-ok" : "pill-grey"}">${esc(c.choice)}</span></td></tr>`).join("")}</tbody></table></div></div>
+    </div>`;
+  };
+
+  P.reports = () => {
+    const V = [
+      ["Customer chat assistant", "Internet Banking", "94%", "2.1% wrong answers", "1.2 s", "₹0.21", "Passed"],
+      ["Mobile AI assistant", "Mobile Banking", "92%", "3.0% wrong answers; fallback shown in 100% of slow cases", "0.3 s", "₹0.04", "Passed"],
+      ["Unusual activity detection", "Core Banking", "89%", "4.2% normal entries flagged", "1.4 s", "₹0.82", "Passed, review flags with ops team"],
+      ["Fraud scoring", "Fraud / Risk", "91%", "6.8% normal payments flagged", "1.8 s", "₹0.60", "Passed, watch false flags"],
+      ["Collections message", "Collections / RM", "96%", "0 harsh-tone messages", "1.4 s", "₹0.23", "Passed"]
+    ];
+    return `<div class="card stack"><h2 style="margin:0">Validation results by use case</h2>
+      <div class="notice notice-warn small"><strong>Example figures for the demo. Real targets are agreed with ${esc(getBank().name)}.</strong> In the real sandbox, results come from running test cases with known answers.</div>
+      <div class="table-wrap"><table><thead><tr><th>Use case</th><th>Accuracy</th><th>Mistakes</th><th>Avg response</th><th>Cost per request</th><th>Bias check</th><th>Result</th></tr></thead>
+        <tbody>${V.map(v => `<tr><td>${v[0]}<div class="detail">${v[1]}</div></td><td>${v[2]}</td><td class="small">${v[3]}</td><td>${v[4]}</td><td>${v[5]}</td>
+          <td class="small">No unfair gap by gender, location or income</td><td class="small">${v[6]}</td></tr>`).join("")}</tbody></table></div>
+      <p class="muted small" style="margin:0">Also run on every release: AI attack tests (trick questions, attempts to leak data) and API security scans.</p></div>
+    <div class="card stack"><div class="row"><h2 style="margin:0">Quarterly access review</h2><span class="spacer"></span>
+      <button class="btn btn-primary btn-sm" id="review">Create review</button></div>
+      <div id="review-out" class="muted small">Lists every active key for the security head and sandbox committee to confirm or remove.</div></div>`;
+  };
+
+  P.settings = () => `<div class="card stack"><div><h2>Reset demo</h2>
+        <p class="muted small" style="margin:0">Clears everything in this browser and loads the starting demo data again. Do this before a presentation.</p></div>
+      <div><button class="btn btn-danger" id="wipe">Reset demo data</button></div></div>`;
+
+  /* ---------- Render and actions ---------- */
+  function render() {
+    document.title = TABS.find(t => t[0] === tab)[1] + " · Admin";
+    renderHeader(tab, "admin");
+    tabsHTML();
+    document.getElementById("tabid").textContent = tab;
+    document.getElementById("tabtitle").textContent = TABS.find(t => t[0] === tab)[1];
+    const SUB = { overview: "A quick summary of who is using the sandbox and what the AI gateway is doing.",
+      requests: "Review access requests. Approving gives a time-limited key that opens only the areas asked for.",
+      alerts: "Security events raised automatically by the sandbox, and who was told.",
+      audit: "A permanent record of every action in the sandbox.",
+      ai: "Choose the Claude model for each use case and set the daily usage limit.",
+      security: "Where the sandbox runs and how passwords and keys are protected.",
+      rights: "Customer consent for AI, and deleting a customer's data on request.",
+      reports: "How each AI use case performed in testing, and the quarterly access review.",
+      settings: "Clear the demo and start again." };
+    document.getElementById("tabsub").textContent = SUB[tab];
+    document.getElementById("panel").innerHTML = P[tab]();
+    bind();
+  }
+
+  function update(id, fn) {
+    const list = getRequests(); const r = list.find(x => x.id === id); fn(r); saveRequests(list); return r;
+  }
+  function twoStep(btn, label) {
+    if (btn.dataset.sure) return true;
+    btn.dataset.sure = "1"; btn.textContent = label; return false;
+  }
+
+  function bind() {
+    document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => {
+      const id = b.dataset.id, act = b.dataset.act;
+      if (act === "approve") {
+        const r = update(id, r => { r.status = "approved"; r.token = randomToken(); r.expires = Date.now() + r.days * 86400000; });
+        addAudit("Sandbox Admin", "Approved access request " + id, r.areas.map(areaName).join(", "), "Success");
+      } else if (act === "reject") {
+        const r = update(id, r => { r.status = "rejected"; r.rejectReason = "Purpose not clear enough. Please add more detail."; });
+        addAudit("Sandbox Admin", "Rejected access request " + id, r.areas.map(areaName).join(", "), "Success");
+      } else if (act === "expire") {
+        if (!twoStep(b, "Click again to expire")) return;
+        const r = update(id, r => { r.status = "expired"; r.expires = Date.now() - 1000; });
+        addAudit("System", "Access expired: credentials revoked, area wiped, records archived (" + id + ")", r.areas.map(areaName).join(", "), "Success");
+      } else if (act === "revoke") {
+        if (!twoStep(b, "Click again to confirm")) return;
+        const r = update(id, r => { r.status = "revoked"; });
+        Store.set("datasets", Store.get("datasets", []).filter(d => d.req !== id));
+        addAudit("Sandbox Admin", "Revoked access " + id + ": area wiped, records archived", r.areas.map(areaName).join(", "), "Success");
+      } else if (act === "reinstate") {
+        const r = update(id, r => { r.status = "approved"; });
+        addAudit("Sandbox Admin", "Reinstated access " + id + " after review", r.areas.map(areaName).join(", "), "Success");
+      }
+      render();
+    });
+    document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => {
+      const list = Store.get("alerts", []); list[+b.dataset.close].status = "Closed: test data, not real"; Store.set("alerts", list);
+      addAudit("Sandbox Admin", "Closed alert: " + list[+b.dataset.close].type, list[+b.dataset.close].area, "Success");
+      render();
+    });
+    const af = document.getElementById("af");
+    if (af) { af.value = auditFilter; af.onchange = () => { auditFilter = af.value; render(); }; }
+    const sa = document.getElementById("save-ai");
+    if (sa) sa.onclick = () => {
+      const models = {}; AREAS.forEach(a => models[a.id] = document.getElementById("m-" + a.id).value);
+      Store.set("ai", { models, dailyLimit: Number(document.getElementById("limit").value) });
+      addAudit("Sandbox Admin", "Changed AI settings (models and daily limit)", "All areas", "Success");
+      document.getElementById("ai-ok").hidden = false;
+    };
+    document.querySelectorAll("[data-rotate]").forEach(b => b.onclick = () => {
+      const rot = Store.get("rotations", {}); rot[b.dataset.rotate] = Date.now(); Store.set("rotations", rot);
+      addAudit("Sandbox Admin", "Changed key: " + b.dataset.name, "Security", "Success");
+      render();
+    });
+    document.querySelectorAll("[data-erase]").forEach(b => b.onclick = () => {
+      if (!twoStep(b, "Click again to erase")) return;
+      const c = b.dataset.erase;
+      Store.set("ailogs", Store.get("ailogs", []).filter(l => l.customer !== c));
+      addAudit("Sandbox Admin", "Erased a customer's AI records on request (customer ref " + hashText(c) + ")", "All areas", "Success");
+      render();
+    });
+    const rv = document.getElementById("review");
+    if (rv) rv.onclick = () => {
+      const act = getRequests().filter(r => r.status === "approved");
+      document.getElementById("review-out").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Key holder</th><th>Areas</th><th>Ends</th><th>Last used</th></tr></thead><tbody>
+        ${act.map(r => { const last = getAudit().filter(l => l.actor === r.name).pop(); return `<tr><td>${esc(r.name)}<div class="detail">${r.id}</div></td>
+          <td class="small">${r.areas.map(areaName).join(", ")}</td><td class="small">${fmtDate(r.expires)}</td><td class="small">${last ? fmtTime(last.ts) : "Never"}</td></tr>`; }).join("")}
+        </tbody></table></div><p class="small" style="margin:.5rem 0 0">${act.length} active key${act.length === 1 ? "" : "s"}. Sent to the security head and sandbox committee for review.</p>`;
+      addAudit("Sandbox Admin", "Created quarterly access review", "All areas", "Success");
+    };
+    const w = document.getElementById("wipe");
+    if (w) w.onclick = () => {
+      if (!twoStep(w, "Click again to reset everything")) return;
+      try { Object.keys(localStorage).filter(k => k.startsWith("sbx_")).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+      Store.set("admin", true);
+      location.reload();
+    };
+  }
+
+  render();
+  window.addEventListener("storage", render);
+  window.addEventListener("hashchange", () => {
+    const t = location.hash.slice(1);
+    if (TABS.some(x => x[0] === t)) { tab = t; render(); window.scrollTo(0, 0); }
+  });
+}
+</script>
+</body>
+</html>

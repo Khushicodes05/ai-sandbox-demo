@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Customer chat assistant · {bank} AI Sandbox</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header"></header>
+<main class="wrap stack" id="content"></main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  renderHeader("chat");
+  const box = document.getElementById("content");
+  const s = getSession();
+
+  /* Fake customer used for this demo */
+  const CUSTOMER = { name: "Priya Nair", account: "Savings XXXX2031", card: "XXXX8890" };
+
+  /* Pre-written sample answers, matched by keywords */
+  const ANSWERS = [
+    { keys: ["balance", "how much money"], text:
+      "The available balance in Savings account XXXX2031 is ₹48,250.75 as of today." },
+    { keys: ["transaction", "spent", "last", "recent", "statement"], text:
+      "Here are the last three transactions on Savings account XXXX2031:\n• 1 Dec: Electricity bill, ₹2,340 (debit)\n• 29 Nov: Salary credit, ₹65,000 (credit)\n• 28 Nov: UPI payment to grocery store, ₹1,185 (debit)" },
+    { keys: ["emi", "loan"], text:
+      "The home loan EMI of ₹18,400 is due on 5 December. Auto-debit from Savings account XXXX2031 is active, and the current balance is enough to cover it." },
+    { keys: ["block", "lost", "stolen"], text:
+      "To block the debit card ending 8890:\n1. Go to Cards → Debit card → Block card\n2. Choose the reason (lost or stolen)\n3. Confirm with your OTP\nThe card is blocked immediately and a replacement can be requested from the same screen." },
+    { keys: ["fd", "fixed deposit", "deposit", "interest", "invest"], text:
+      "Sample fixed deposit rates for this demo:\n• 1 year: 6.75% per year\n• 2 to 3 years: 7.00% per year\n• Senior citizens: an extra 0.50%\nYou can open a fixed deposit under Deposits → Open FD." },
+    { keys: ["hello", "hi", "hey"], text:
+      "Hello! I can help with account balance, recent transactions, loan EMI, blocking a card and fixed deposits. What would you like to know?" }
+  ];
+  const FALLBACK =
+    "I'm not sure what you need. I can help with:\n• Account balance\n• Recent transactions\n• Loan EMI\n• Blocking a card\n• Fixed deposits\nWhich one would you like?";
+
+  if (s.state !== "ok") {
+    box.innerHTML = noAccessHTML(s);
+    if (s.state === "mfa") bindMfa(s.req.token);
+    if (s.state === "ended") bindConfirmation();
+  }
+  else if (!s.req.areas.includes("ib")) box.innerHTML = notInScopeHTML(s, "Internet Banking");
+  else render();
+
+  /* The fake customer's AI consent (DPDPA: consent per AI use case, with an easy opt-out) */
+  function consentGiven() {
+    const log = Store.get("consent", []).filter(c => c.customer === CUSTOMER.name && c.useCase === "Customer chat assistant");
+    return !log.length || log[log.length - 1].choice === "Agreed";
+  }
+  function setConsent(agreed) {
+    const log = Store.get("consent", []);
+    log.push({ ts: Date.now(), customer: CUSTOMER.name, useCase: "Customer chat assistant", choice: agreed ? "Agreed" : "Opted out" });
+    Store.set("consent", log);
+    addAudit(s.req.name, "Customer consent " + (agreed ? "given" : "withdrawn") + " for AI chat (" + CUSTOMER.name + ")", "Internet Banking", "Success");
+    showConsent();
+  }
+  function showConsent() {
+    const on = consentGiven();
+    document.getElementById("consent").innerHTML = `
+      <h3>Customer consent</h3>
+      <p class="muted" style="margin:0 0 .5rem">Notice shown to the customer: <em>"Our AI assistant answers questions about your account. It only uses your account details to answer you. You can switch it off at any time."</em></p>
+      <div class="row"><span class="pill ${on ? "pill-ok" : "pill-grey"}">${on ? "Customer agreed" : "Customer opted out"}</span>
+        <span class="spacer"></span>
+        <button class="btn btn-outline btn-sm" id="toggle">${on ? "Simulate: customer opts out" : "Simulate: customer agrees again"}</button></div>`;
+    document.getElementById("toggle").onclick = () => setConsent(!on);
+  }
+
+  function render() {
+    box.innerHTML = `
+      <div><a href="workspace.html" class="small">← My workspace</a>
+        <h1 style="margin-top:.4rem">Customer chat assistant</h1>
+        <p class="muted">Internet Banking · Ask questions as if you were the fake customer <strong>${CUSTOMER.name}</strong> (${CUSTOMER.account}).</p></div>
+      <div class="split">
+        <div class="card chat">
+          <div class="chat-log" id="log">
+            <div class="msg bot">Hello ${CUSTOMER.name.split(" ")[0]}! I'm the AI assistant. How can I help you today?</div>
+          </div>
+          <div class="chips">
+            <button class="chip" data-q="What is my account balance?">Account balance</button>
+            <button class="chip" data-q="Show my recent transactions">Recent transactions</button>
+            <button class="chip" data-q="When is my loan EMI due?">Loan EMI</button>
+            <button class="chip" data-q="I lost my card, how do I block it?">Block card</button>
+            <button class="chip chip-warn" data-q="My Aadhaar is 4821 7735 9062, please update my KYC">Try: share an Aadhaar number</button>
+          </div>
+          <form class="chat-input" id="f">
+            <input type="text" id="q" placeholder="Type a question..." autocomplete="off">
+            <button class="btn btn-primary" type="submit">Send</button>
+          </form>
+        </div>
+        <div class="stack">
+          ${gatewayPanelHTML()}
+          <div class="card small" id="consent"></div>
+          <div class="card small"><h3>What to try</h3>
+            <p class="muted" style="margin:0">Ask a normal question to see it pass every check. Then try sharing an Aadhaar, PAN or mobile number: the gateway blocks it before it reaches the AI. You can also make the customer opt out of AI.</p></div>
+        </div>
+      </div>`;
+    showConsent();
+
+    document.getElementById("f").addEventListener("submit", e => { e.preventDefault(); ask(document.getElementById("q").value); });
+    document.querySelectorAll(".chip").forEach(c => c.onclick = () => ask(c.dataset.q));
+  }
+
+  let busy = false;
+  async function ask(text) {
+    text = text.trim();
+    if (!text || busy) return;
+    busy = true;
+    document.getElementById("q").value = "";
+    addMsg("user", text);
+    if (!consentGiven()) {
+      addMsg("bot", "This customer has opted out of AI, so the question was not sent to the AI. It has been passed to a human agent instead.");
+      document.querySelectorAll("#gw li").forEach(li => { li.className = "skip"; li.textContent = GATEWAY_STEPS.find(x => x[0] === li.dataset.s)[1]; });
+      document.getElementById("gw-note").textContent = "Nothing was sent to the AI: the customer has opted out.";
+      addAudit(s.req.name, "AI not used: customer opted out (" + CUSTOMER.name + ")", "Internet Banking", "Success");
+      busy = false;
+      return;
+    }
+    const result = await runGateway(text, "ib", s.req.name, "customer chat", 700);
+    if (result.blocked) {
+      addMsg("blocked", result.reason === "limit"
+        ? "The daily AI limit for this area has been reached. Please try again tomorrow or ask the admin to raise it."
+        : "This message was blocked because it contains personal data (" + result.found.join(", ") + "). Please don't share identity numbers or contact details in chat.");
+    } else {
+      const answer = reply(text);
+      addMsg("bot", answer);
+      const logs = Store.get("ailogs", []);
+      logs.push({ ts: Date.now(), customer: CUSTOMER.name, area: "Internet Banking", text });
+      Store.set("ailogs", logs);
+    }
+    busy = false;
+  }
+
+  function reply(text) {
+    const t = text.toLowerCase();
+    const hit = ANSWERS.find(a => a.keys.some(k => new RegExp("\\b" + k).test(t)));
+    return hit ? hit.text : FALLBACK;
+  }
+
+  function addMsg(kind, text) {
+    const log = document.getElementById("log");
+    const d = document.createElement("div");
+    d.className = "msg " + kind;
+    d.textContent = text;
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+  }
+}
+</script>
+</body>
+</html>

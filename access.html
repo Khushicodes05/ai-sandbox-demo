@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Your access request · {bank} AI Sandbox</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header"></header>
+<main class="wrap">
+  <div style="max-width:640px;margin:0 auto" class="stack" id="content"></div>
+</main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  renderHeader("request");
+  const box = document.getElementById("content");
+  const id = new URLSearchParams(location.search).get("id");
+  let shown = "";
+
+  function current() { return getRequests().find(r => r.id === id); }
+
+  function render() {
+    const req = current();
+    if (!req) {
+      box.innerHTML = `<div class="card"><h2>Request not found</h2><p class="muted">Please send a new request.</p>
+        <a class="btn btn-primary" href="request.html">Request access</a></div>`;
+      return;
+    }
+    if (shown === req.status) return;
+    shown = req.status;
+    if (req.status === "pending") showPending(req);
+    else if (req.status === "rejected") showRejected(req);
+    else showApproved(req);
+  }
+
+  function showPending(req) {
+    box.innerHTML = `
+      <div><h1>Request sent to the admin</h1><p class="muted">Request <strong>${req.id}</strong> from ${esc(req.name)}.</p></div>
+      <div class="card stack">
+        <div class="row"><span class="pill pill-warn">Waiting for approval</span></div>
+        <p style="margin:0">The sandbox admin has been notified and will review your request. This page updates by itself once it's decided.</p>
+        <div class="notice notice-info small">For this demo, you can approve the request yourself with the shortcut below.</div>
+        <div><button class="btn btn-outline btn-sm" id="shortcut">Approve as admin (demo shortcut)</button></div>
+      </div>`;
+    document.getElementById("shortcut").onclick = () => {
+      const list = getRequests();
+      const r = list.find(x => x.id === id);
+      r.status = "approved"; r.token = randomToken(); r.expires = Date.now() + r.days * 86400000;
+      saveRequests(list);
+      addAudit("Sandbox Admin", "Approved access request " + r.id, r.areas.map(areaName).join(", "), "Success");
+      render();
+    };
+  }
+
+  function showRejected(req) {
+    box.innerHTML = `<div class="card stack"><h1>Request not approved</h1>
+      <p class="muted">The sandbox admin did not approve request ${req.id}. ${req.rejectReason ? "Reason: " + esc(req.rejectReason) : ""}</p>
+      <div><a class="btn btn-primary" href="request.html">Send a new request</a></div></div>`;
+  }
+
+  function showApproved(r) {
+    const link = location.href.replace(/access\.html.*$/, "workspace.html?token=" + r.token);
+    box.innerHTML = `
+      <div><h1>Access approved</h1><p class="muted">Your personal sandbox area is ready.</p></div>
+      <div class="card stack">
+        <div class="row"><span class="pill pill-ok">Approved</span><span class="muted small">Request ${r.id}</span></div>
+        <div>
+          <label>Your access link</label>
+          <div class="linkbox"><span style="flex:1">${esc(link)}</span>
+            <button class="btn btn-outline btn-sm" id="copy" type="button">Copy</button></div>
+          <div class="hint">Keep this link private. It works only for you and only until the date below.</div>
+        </div>
+        <div class="grid grid-2">
+          <div><label>Access to</label>${r.areas.map(a => `<span class="pill" style="margin:0 .3rem .3rem 0">${areaName(a)}</span>`).join("")}</div>
+          <div><label>Valid until</label><span>${fmtDate(r.expires)}</span> <span class="muted small">(${r.days} days)</span></div>
+        </div>
+        <div><a class="btn btn-accent" href="workspace.html?token=${r.token}">Open my workspace</a></div>
+      </div>`;
+    document.getElementById("copy").onclick = async () => {
+      try { await navigator.clipboard.writeText(link); document.getElementById("copy").textContent = "Copied"; }
+      catch (e) { document.getElementById("copy").textContent = "Select and copy the link"; }
+    };
+  }
+
+  render();
+  window.addEventListener("storage", render);
+  const poll = setInterval(render, 1500);
+}
+</script>
+</body>
+</html>

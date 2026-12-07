@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Request access · {bank} AI Sandbox</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header"></header>
+<main class="wrap">
+  <div style="max-width:680px;margin:0 auto" class="stack">
+    <div>
+      <h1>Request access</h1>
+      <p class="muted">Fill in this form to get your own area in the sandbox. The sandbox admin reviews every request. Once approved, you'll receive a personal link.</p>
+    </div>
+
+    <form class="card" id="form" novalidate>
+      <div class="grid grid-2">
+        <div class="field"><label for="name">Your name or team name</label>
+          <input type="text" id="name" placeholder="e.g. PayNova Fintech"></div>
+        <div class="field"><label for="team">Department or company</label>
+          <input type="text" id="team" placeholder="e.g. PayNova (fintech partner)"></div>
+      </div>
+      <div class="grid grid-2">
+        <div class="field"><label for="email">Work email</label>
+          <input type="email" id="email" placeholder="name@company.com">
+          <div class="hint">Used to contact you about your request.</div></div>
+        <div class="field"><label for="type">Who is requesting?</label>
+          <select id="type">
+            <option>Internal team</option>
+            <option>Fintech partner</option>
+            <option>Vendor</option>
+            <option>Regulator observer</option>
+          </select></div>
+      </div>
+
+      <div class="field"><label>Which banking areas do you need?</label>
+        <div class="checks" id="areas"></div>
+        <div class="hint">You'll only get access to the areas you choose.</div></div>
+
+      <div class="field"><label for="purpose">What do you want to test?</label>
+        <textarea id="purpose" rows="3" placeholder="e.g. Test a fraud alert integration"></textarea></div>
+
+      <div class="field"><label for="ownip">Are you bringing anything of your own? (optional)</label>
+        <textarea id="ownip" rows="2" placeholder="e.g. our own prompt library or model"></textarea>
+        <div class="hint">Anything you bring must be declared now. It's kept in a separate space and stays yours.</div></div>
+
+      <div class="field"><label for="days">How long do you need access?</label>
+        <select id="days">
+          <option value="7">7 days</option>
+          <option value="30" selected>30 days</option>
+          <option value="90">90 days</option>
+        </select>
+        <div class="hint">Your link stops working automatically after this period.</div></div>
+
+      <div class="field notice notice-info">
+        <label class="check"><input type="checkbox" id="promise">
+          <span>I confirm I will not bring any real customer data into the sandbox, and I agree that everything created here belongs to <span data-bank>UBI</span>.</span></label>
+      </div>
+
+      <div id="error" class="notice notice-bad" hidden style="margin-bottom:1rem"></div>
+      <button class="btn btn-primary" type="submit">Send request</button>
+    </form>
+  </div>
+</main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  renderHeader("request");
+  document.getElementById("areas").innerHTML = AREAS.map(a => `
+    <label class="check"><input type="checkbox" value="${a.id}" ${a.ready ? "" : "disabled"}>
+      <span>${a.name} <span class="muted small">· ${a.featureName}${a.ready ? "" : " (not in this demo)"}</span></span></label>`).join("");
+
+  document.getElementById("form").addEventListener("submit", e => {
+    e.preventDefault();
+    const v = id => document.getElementById(id).value.trim();
+    const areas = [...document.querySelectorAll("#areas input:checked")].map(i => i.value);
+    const problems = [];
+    if (!v("name")) problems.push("your name or team name");
+    if (!v("team")) problems.push("your department or company");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v("email"))) problems.push("a valid work email");
+    if (!areas.length) problems.push("at least one banking area");
+    if (!document.getElementById("promise").checked) problems.push("the no-real-data confirmation");
+    const err = document.getElementById("error");
+    if (problems.length) { err.textContent = "Please add " + problems.join(", ") + "."; err.hidden = false; return; }
+
+    const list = getRequests();
+    const id = "REQ-" + (1001 + list.length);
+    list.push({ id, name: v("name"), team: v("team"), email: v("email"), type: v("type"), areas,
+      purpose: v("purpose"), ownIP: v("ownip"), days: Number(v("days")),
+      status: "pending", token: null, created: Date.now(), expires: null });
+    saveRequests(list);
+    addAudit(v("name"), "Requested access (" + id + ")", areas.map(areaName).join(", "), "Pending");
+    Store.set("myrequest", id);
+    Store.remove("session");
+    location.href = "access.html?id=" + id;
+  });
+}
+</script>
+</body>
+</html>

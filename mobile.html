@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Mobile AI assistant · {bank} AI Sandbox</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header"></header>
+<main class="wrap stack" id="content"></main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  renderHeader("mobile");
+  const box = document.getElementById("content");
+  const s = getSession();
+
+  /* Fake customer and pre-written sample answers */
+  const CUSTOMER = { name: "Arjun Mehta", account: "Savings XXXX5520" };
+  const ANSWERS = [
+    { keys: ["balance"], text: "Your balance in Savings XXXX5520 is ₹23,410.50." },
+    { keys: ["transaction", "recent", "last", "spent"], text: "Last 3 transactions:\n• 2 Dec: Mobile recharge, ₹299\n• 1 Dec: UPI to Coffee House, ₹180\n• 30 Nov: Salary credit, ₹58,000" },
+    { keys: ["upi", "limit"], text: "Your UPI limit is ₹1,00,000 per day. You've used ₹479 today." },
+    { keys: ["block", "lost", "card"], text: "Tap Cards → Debit card → Block. It's blocked instantly. Want me to open that screen?" }
+  ];
+  const FALLBACK = "I can help with balance, recent transactions, UPI limit or blocking a card. Which one?";
+  /* Shown when the AI is too slow: the app answers from quick shortcuts instead of making the customer wait */
+  const QUICK = "The assistant is taking longer than usual, so here are quick shortcuts instead:\n• Check balance\n• Recent transactions\n• Block card\nYour question has been saved; you can try again in a moment.";
+  /* Kept on the phone, so it still shows offline */
+  const SAVED = "You're offline, so the AI assistant isn't available.\nLast saved balance (2 Dec, 9:40 am): ₹23,410.50\nIt will update when you're back online.";
+
+  let mode = "normal";
+  let busy = false;
+
+  if (s.state !== "ok") {
+    box.innerHTML = noAccessHTML(s);
+    if (s.state === "mfa") bindMfa(s.req.token);
+    if (s.state === "ended") bindConfirmation();
+  }
+  else if (!s.req.areas.includes("mb")) box.innerHTML = notInScopeHTML(s, "Mobile Banking");
+  else render();
+
+  function render() {
+    box.innerHTML = `
+      <div><a href="workspace.html" class="small">← My workspace</a>
+        <div class="eyebrow-id" style="margin-top:.4rem">${esc(nsOf(AREAS.find(a => a.id === "mb")))} / mobile-assistant</div>
+        <h1 style="margin:0">Mobile AI assistant</h1>
+        <p class="muted">Mobile Banking · The sandbox tests how the AI assistant in ${esc(getBank().name)}'s own mobile app behaves, using a test version of the app and the fake customer <strong>${CUSTOMER.name}</strong>. Try a slow AI or a phone with no signal.</p></div>
+      <div class="split">
+        <div class="stack">
+          <div class="card row">
+            <span class="small" style="font-weight:500">Test condition</span>
+            <div class="seg" id="seg">
+              <button data-m="normal" class="on">Normal</button>
+              <button data-m="slow">AI is slow</button>
+              <button data-m="offline">Phone offline</button>
+            </div>
+          </div>
+          <div class="phone">
+            <div class="phone-screen">
+              <div class="phone-status"><span>9:41</span><span id="signal">5G ▮▮▮▮</span></div>
+              <div class="offline-bar" id="offbar" hidden>No internet connection</div>
+              <div class="phone-app"><span class="avatar" style="background:rgba(255,255,255,.18)">AI</span>
+                <span><strong>Mobile banking app</strong><small>Test version · AI assistant</small></span></div>
+              <div class="chat-log" id="log"><div class="msg bot">Hi Arjun! How can I help?</div></div>
+              <div class="chips">
+                <button class="chip" data-q="What's my balance?">Balance</button>
+                <button class="chip" data-q="Show recent transactions">Transactions</button>
+                <button class="chip" data-q="What is my UPI limit?">UPI limit</button>
+              </div>
+              <form class="chat-input" id="f"><input type="text" id="q" placeholder="Ask something..." autocomplete="off">
+                <button class="btn btn-primary btn-sm" type="submit">Send</button></form>
+            </div>
+          </div>
+        </div>
+        <div class="stack">
+          ${gatewayPanelHTML()}
+          <div class="card small stack">
+            <h3 style="margin:0">What this tests</h3>
+            <p class="muted" style="margin:0">The app screens belong to ${esc(getBank().name)}'s mobile team. The sandbox connects the app to the AI and tests how it behaves.</p>
+            <p class="muted" style="margin:0"><strong>Replies:</strong> mobile uses the fastest model (${esc(getAI().models.mb)}). Reply times are measured against targets agreed with ${esc(getBank().name)}.</p>
+            <p class="muted" style="margin:0"><strong>AI is slow:</strong> the sandbox checks that the app doesn't keep the customer waiting and shows a fallback instead.</p>
+            <p class="muted" style="margin:0"><strong>Offline:</strong> the sandbox checks that no request is sent and the app still shows something useful.</p>
+            <p class="muted" style="margin:0"><strong>Login details:</strong> the sandbox checks that the customer's login and PIN are never sent to the AI.</p>
+          </div>
+        </div>
+      </div>`;
+    document.querySelectorAll("#seg button").forEach(b => b.onclick = () => setMode(b.dataset.m));
+    document.getElementById("f").addEventListener("submit", e => { e.preventDefault(); ask(document.getElementById("q").value); });
+    document.querySelectorAll(".chip").forEach(c => c.onclick = () => ask(c.dataset.q));
+  }
+
+  function setMode(m) {
+    mode = m;
+    document.querySelectorAll("#seg button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+    document.getElementById("offbar").hidden = m !== "offline";
+    document.getElementById("signal").textContent = m === "offline" ? "No signal" : "5G ▮▮▮▮";
+  }
+
+  async function ask(text) {
+    text = text.trim();
+    if (!text || busy) return;
+    busy = true;
+    document.getElementById("q").value = "";
+    addMsg("user", text);
+    if (mode === "offline") {
+      addMsg("bot", SAVED);
+      document.getElementById("gw-note").textContent = "Nothing was sent: the phone is offline. The app used information saved on the phone.";
+      document.querySelectorAll("#gw li").forEach(li => { li.className = "skip"; li.textContent = GATEWAY_STEPS.find(x => x[0] === li.dataset.s)[1]; });
+      addAudit(s.req.name, "Mobile test: phone offline, no AI request sent", "Mobile Banking", "Success");
+      busy = false; return;
+    }
+    const res = await runGateway(text, "mb", s.req.name, mode === "slow" ? "mobile assistant (AI slow, fallback shown)" : "mobile assistant", 350);
+    if (res.blocked) {
+      addMsg("blocked", res.reason === "limit" ? "Daily AI limit reached." : "Blocked: this message contains personal data (" + res.found.join(", ") + ").");
+    } else if (mode === "slow") {
+      addMsg("blocked", QUICK);
+      const ans = document.querySelector('#gw li[data-s="answer"]');
+      ans.className = "fail"; ans.textContent = "No answer within the time limit. Fallback shown";
+      document.getElementById("gw-note").innerHTML = "The AI did not reply within the time limit, so the app showed quick shortcuts instead of making the customer wait.";
+    } else {
+      const t = text.toLowerCase();
+      const hit = ANSWERS.find(a => a.keys.some(k => new RegExp("\\b" + k).test(t)));
+      addMsg("bot", hit ? hit.text : FALLBACK);
+    }
+    busy = false;
+  }
+
+  function addMsg(kind, text, meta) {
+    const log = document.getElementById("log");
+    const d = document.createElement("div");
+    d.className = "msg " + kind;
+    d.textContent = text;
+    if (meta) { const m = document.createElement("span"); m.className = "time"; m.textContent = meta; d.appendChild(m); }
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+  }
+}
+</script>
+</body>
+</html>

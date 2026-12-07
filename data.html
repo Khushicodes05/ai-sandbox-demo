@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Test data · {bank} AI Sandbox</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header"></header>
+<main class="wrap stack" id="content"></main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  renderHeader("data");
+  const box = document.getElementById("content");
+  const s = getSession();
+
+  const FIELDS = [
+    ["name", "Customer name"], ["mobile", "Mobile number"], ["aadhaar", "Aadhaar number"], ["pan", "PAN"],
+    ["account", "Account number"], ["txn", "Transactions (amount, date, type)"], ["balance", "Balance"]
+  ];
+  const FIRST = ["Aarav", "Diya", "Kabir", "Isha", "Rohan", "Sneha", "Vikram", "Neha"];
+  const LAST = ["Shah", "Rao", "Gupta", "Menon", "Das", "Kulkarni", "Bose", "Pillai"];
+
+  if (s.state !== "ok") {
+    box.innerHTML = noAccessHTML(s);
+    if (s.state === "mfa") bindMfa(s.req.token);
+    if (s.state === "ended") bindConfirmation();
+  } else render();
+
+  function render() {
+    const r = s.req;
+    box.innerHTML = `
+      <div><a href="workspace.html" class="small">← My workspace</a>
+        <h1 style="margin-top:.4rem">Test data</h1>
+        <p class="muted">Everything here is fake. Fake ID numbers start with <strong>SYN-</strong> so the security scanner knows they are test data.</p></div>
+      <div class="grid grid-2" style="align-items:start">
+        <div class="card stack">
+          <h3 style="margin:0">Create fake data</h3>
+          <div class="field" style="margin:0"><label for="area">Banking area</label>
+            <select id="area">${r.areas.map(a => `<option value="${a}">${areaName(a)}</option>`).join("")}</select></div>
+          <div class="field" style="margin:0"><label for="vol">How many customers</label>
+            <select id="vol"><option>100</option><option selected>500</option><option>2,000</option></select></div>
+          <div class="field" style="margin:0"><label>Fields to include</label>
+            <div class="checks">${FIELDS.map(([k, l], i) => `<label class="check"><input type="checkbox" value="${k}" ${i === 0 || i === 5 || i === 6 ? "checked" : ""}><span>${l}</span></label>`).join("")}</div>
+            <div class="hint">Pick only the fields your test needs. Fewer fields means less risk.</div></div>
+          <div><button class="btn btn-primary" id="gen">Create data</button></div>
+          <div id="sample"></div>
+        </div>
+        <div class="card stack">
+          <h3 style="margin:0">Check your own test file</h3>
+          <p class="muted small" style="margin:0">Before any file enters your area, it's scanned for real personal data. Paste a few lines to try it.</p>
+          <textarea id="paste" rows="6">customer,id,amount
+Test User 1,SYN-AAD-0001,2500
+Test User 2,SYN-AAD-0002,1800</textarea>
+          <div class="row">
+            <button class="btn btn-primary" id="scan">Scan and load</button>
+            <button class="btn btn-outline btn-sm" id="realish" type="button">Try a file with a real-looking Aadhaar</button>
+          </div>
+          <div id="scan-out"></div>
+        </div>
+      </div>
+      <section class="card stack">
+        <h3 style="margin:0">Datasets in your area</h3>
+        <div id="list"></div>
+      </section>`;
+    document.getElementById("gen").onclick = generate;
+    document.getElementById("scan").onclick = scan;
+    document.getElementById("realish").onclick = () => {
+      document.getElementById("paste").value = "customer,aadhaar,amount\nRavi K,4821 7735 9062,2500\nAnita S,SYN-AAD-0003,1800";
+    };
+    showList();
+  }
+
+  function showList() {
+    const list = Store.get("datasets", []).filter(d => d.req === s.req.id);
+    document.getElementById("list").innerHTML = `<div class="table-wrap"><table>
+      <thead><tr><th>Dataset</th><th>Area</th><th>Size</th><th>Fields</th><th>Status</th></tr></thead><tbody>
+      <tr><td>Starting data</td><td class="small">All your areas</td><td>Sample set</td><td class="small">Standard set</td><td><span class="pill pill-ok">Ready</span></td></tr>
+      ${list.map(d => `<tr><td>${esc(d.name)}</td><td class="small">${esc(d.area)}</td><td>${esc(d.size)}</td><td class="small">${esc(d.fields)}</td>
+        <td>${d.status === "Quarantined" ? '<span class="pill pill-bad">Quarantined</span>' : '<span class="pill pill-ok">Ready</span>'}</td></tr>`).join("")}
+      </tbody></table></div>`;
+  }
+
+  function generate() {
+    const fields = [...document.querySelectorAll(".checks input:checked")].map(i => i.value);
+    if (!fields.length) return;
+    const area = areaName(document.getElementById("area").value);
+    const vol = document.getElementById("vol").value;
+    const rows = [0, 1, 2].map(i => {
+      const row = {};
+      if (fields.includes("name")) row["Customer name"] = FIRST[(i * 3 + 1) % 8] + " " + LAST[(i * 5 + 2) % 8];
+      if (fields.includes("mobile")) row["Mobile"] = "SYN-MOB-" + (1001 + i);
+      if (fields.includes("aadhaar")) row["Aadhaar"] = "SYN-AAD-" + String(2041 + i).padStart(4, "0");
+      if (fields.includes("pan")) row["PAN"] = "SYN-PAN-" + (3100 + i);
+      if (fields.includes("account")) row["Account"] = "SYN-ACC-" + (90000 + i * 37);
+      if (fields.includes("txn")) row["Last transaction"] = ["₹2,340 bill payment", "₹65,000 salary credit", "₹1,185 UPI payment"][i];
+      if (fields.includes("balance")) row["Balance"] = ["₹48,250", "₹1,12,900", "₹7,430"][i];
+      return row;
+    });
+    const cols = Object.keys(rows[0]);
+    document.getElementById("sample").innerHTML = `<p class="small" style="margin:0 0 .4rem"><strong>${vol} fake customers created.</strong> First three rows:</p>
+      <div class="table-wrap"><table><thead><tr>${cols.map(c => `<th>${c}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map(rw => `<tr>${cols.map(c => `<td class="small">${esc(rw[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    const list = Store.get("datasets", []);
+    list.push({ req: s.req.id, name: "Fake customers #" + (list.length + 1), area, size: vol + " customers",
+      fields: fields.map(f => FIELDS.find(x => x[0] === f)[1]).join(", "), status: "Ready" });
+    Store.set("datasets", list);
+    addAudit(s.req.name, "Created fake data (" + vol + " customers)", area, "Success");
+    showList();
+  }
+
+  function scan() {
+    const text = document.getElementById("paste").value;
+    const found = findPersonalData(text);
+    const out = document.getElementById("scan-out");
+    const list = Store.get("datasets", []);
+    const area = areaName(s.req.areas[0]);
+    if (found.length) {
+      out.innerHTML = `<div class="notice notice-bad"><strong>File quarantined.</strong> It contains what looks like real personal data (${found.join(", ")}) without the SYN- test marker. It was not loaded into your area. The data steward and security head have been alerted.</div>`;
+      list.push({ req: s.req.id, name: "Uploaded file", area, size: text.split("\n").length - 1 + " rows", fields: "Pasted file", status: "Quarantined" });
+      addAudit(s.req.name, "Uploaded file quarantined: real-looking personal data (" + found.join(", ") + ")", area, "Blocked");
+      addAlert("Real-looking personal data in an uploaded file", s.req.name, area, "File quarantined, not loaded",
+        "Security head (CISO) and data steward, immediately");
+    } else {
+      out.innerHTML = `<div class="notice notice-ok"><strong>No real personal data found.</strong> The file was loaded into your area.</div>`;
+      list.push({ req: s.req.id, name: "Uploaded file", area, size: text.split("\n").length - 1 + " rows", fields: "Pasted file", status: "Ready" });
+      addAudit(s.req.name, "Uploaded test file scanned and loaded", area, "Success");
+    }
+    Store.set("datasets", list);
+    showList();
+  }
+}
+</script>
+</body>
+</html>

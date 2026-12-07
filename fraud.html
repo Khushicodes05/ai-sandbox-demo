@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Fraud scoring · {bank} AI Sandbox</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header"></header>
+<main class="wrap stack" id="content"></main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  renderHeader("fraud");
+  const box = document.getElementById("content");
+  const s = getSession();
+
+  /* Fake transactions with pre-written AI scores */
+  const TXNS = [
+    { id: "T-5101", time: "02 Dec, 10:14", customer: "Cust-0142", desc: "UPI payment to grocery store", amount: 1185, channel: "Mobile",
+      score: 6, reason: "Normal amount and merchant for this customer." },
+    { id: "T-5102", time: "02 Dec, 02:47", customer: "Cust-0087", desc: "Transfer to new beneficiary", amount: 195000, channel: "Internet Banking",
+      score: 91, reason: "Large transfer at 2:47 am to a beneficiary added 10 minutes earlier. Customer's usual transfers are under ₹20,000." },
+    { id: "T-5103", time: "02 Dec, 11:02", customer: "Cust-0213", desc: "Electricity bill payment", amount: 2340, channel: "Internet Banking",
+      score: 3, reason: "Recurring monthly bill, same amount range as previous months." },
+    { id: "T-5104", time: "02 Dec, 11:05", customer: "Cust-0055", desc: "Card payment abroad (online)", amount: 48700, channel: "Card",
+      score: 78, reason: "First foreign online purchase on this card, and a login from a new device 5 minutes before." },
+    { id: "T-5105", time: "02 Dec, 12:30", customer: "Cust-0142", desc: "ATM withdrawal", amount: 5000, channel: "ATM",
+      score: 9, reason: "ATM is in the customer's home city; amount is typical." },
+    { id: "T-5106", time: "02 Dec, 12:31", customer: "Cust-0301", desc: "5 UPI payments in 3 minutes", amount: 24950, channel: "Mobile",
+      score: 64, reason: "Five quick payments just under ₹5,000 each to different accounts. This pattern can indicate a scam, but the customer has done similar payments before." },
+    { id: "T-5107", time: "02 Dec, 14:18", customer: "Cust-0119", desc: "Salary credit", amount: 82000, channel: "NEFT",
+      score: 2, reason: "Monthly salary from the same employer." },
+    { id: "T-5108", time: "02 Dec, 15:40", customer: "Cust-0076", desc: "Online shopping", amount: 3499, channel: "Card",
+      score: 12, reason: "Known merchant the customer has used many times." }
+  ];
+
+  const inr = n => "₹" + n.toLocaleString("en-IN");
+
+  if (s.state !== "ok") {
+    box.innerHTML = noAccessHTML(s);
+    if (s.state === "mfa") bindMfa(s.req.token);
+    if (s.state === "ended") bindConfirmation();
+  }
+  else if (!s.req.areas.includes("fraud")) box.innerHTML = notInScopeHTML(s, "Fraud / Risk");
+  else render();
+
+  function level(score) {
+    if (score >= 75) return '<span class="pill pill-bad">High risk</span>';
+    if (score >= 40) return '<span class="pill pill-warn">Review</span>';
+    return '<span class="pill pill-ok">Low risk</span>';
+  }
+  function render() {
+    box.innerHTML = `
+      <div><a href="workspace.html" class="small">← My workspace</a>
+        <h1 style="margin-top:.4rem">Fraud scoring</h1>
+        <p class="muted">Fraud / Risk · The AI scores each fake transaction from 0 (safe) to 100 (very risky) and explains why.</p></div>
+      <div class="split">
+        <div class="card stack">
+          <div class="row"><h3 style="margin:0">Today's transactions (fake)</h3><span class="spacer"></span>
+            <button class="btn btn-primary" id="run">Score with AI</button></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Time</th><th>Customer</th><th>Transaction</th><th>Amount</th><th>AI score</th><th>Why</th></tr></thead>
+            <tbody id="rows">${TXNS.map(t => `<tr>
+              <td class="small" style="white-space:nowrap">${t.time}</td><td class="small" style="white-space:nowrap">${t.customer}</td>
+              <td>${t.desc}<div class="muted small">${t.channel}</div></td>
+              <td>${inr(t.amount)}</td><td class="muted">–</td><td class="muted small">Not scored yet</td></tr>`).join("")}</tbody>
+          </table></div>
+        </div>
+        <div class="stack">
+          ${gatewayPanelHTML()}
+          <div class="card small" id="summary"><h3>Summary</h3><p class="muted" style="margin:0">Click "Score with AI" to see the results.</p></div>
+        </div>
+      </div>`;
+    document.getElementById("run").onclick = score;
+  }
+
+  async function score() {
+    const btn = document.getElementById("run");
+    btn.disabled = true; btn.textContent = "Scoring...";
+    const text = TXNS.map(t => `${t.customer} ${t.desc} ${t.amount}`).join("\n");
+    const res = await runGateway(text, "fraud", s.req.name, "fraud scoring (" + TXNS.length + " transactions)", 2400);
+    if (res.blocked) {
+      btn.disabled = false; btn.textContent = "Score with AI";
+      document.getElementById("summary").innerHTML = `<h3>Summary</h3><p class="muted" style="margin:0">The request was blocked by the gateway, so nothing was scored.</p>`;
+      return;
+    }
+    const sorted = [...TXNS].sort((a, b) => b.score - a.score);
+    document.getElementById("rows").innerHTML = sorted.map(t => `<tr>
+      <td class="small" style="white-space:nowrap">${t.time}</td><td class="small" style="white-space:nowrap">${t.customer}</td>
+      <td>${t.desc}<div class="muted small">${t.channel}</div></td>
+      <td>${inr(t.amount)}</td>
+      <td><div class="score">${t.score}</div>${level(t.score)}</td>
+      <td class="small">${t.reason}<div class="muted" style="margin-top:.3rem">Decision trace: ${res.reqId} · ${res.model} · ${t.id}</div></td></tr>`).join("");
+    const high = TXNS.filter(t => t.score >= 75).length, review = TXNS.filter(t => t.score >= 40 && t.score < 75).length;
+    document.getElementById("summary").innerHTML = `<h3>Summary</h3>
+      <p style="margin:0">${TXNS.length} transactions scored: <strong>${high} high risk</strong>, ${review} to review, ${TXNS.length - high - review} low risk.</p>
+      <p class="muted" style="margin:.5rem 0 0">In the real sandbox, these scores are compared with known answers to measure how often the AI flags normal transactions by mistake. Each score can be traced back to the request, model and transaction that produced it.</p>`;
+    btn.textContent = "Scored";
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Collections message · {bank} AI Sandbox</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Mukta:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header"></header>
+<main class="wrap stack" id="content"></main>
+<footer class="foot" id="footer"></footer>
+<script src="app.js"></script>
+<script>
+{
+  renderHeader("coll");
+  const box = document.getElementById("content");
+  const s = getSession();
+
+  /* Fake customers who are behind on payments */
+  const CUSTOMERS = [
+    { id: "c1", name: "Rahul Verma", product: "Personal loan EMI", amount: "₹12,500", overdue: 12,
+      note: "Told the branch last month that he recently lost his job." },
+    { id: "c2", name: "Meena Iyer", product: "Credit card bill", amount: "₹34,200", overdue: 40,
+      note: "Has missed two reminders. No contact so far." },
+    { id: "c3", name: "Arjun Mehta", product: "Home loan EMI", amount: "₹21,800", overdue: 3,
+      note: "First late payment in 4 years. Usually pays on time." }
+  ];
+
+  /* Pre-written sample messages for each customer and tone */
+  const MESSAGES = {
+    c1: {
+      gentle: "Dear Rahul,\n\nWe understand that things may be difficult right now. Your personal loan EMI of ₹12,500 is 12 days overdue.\n\nWe would like to help. If you are facing a change in income, we can talk about options such as a short payment break or smaller instalments for a few months.\n\nPlease reply to this message or call your branch at a time that suits you.\n\nWarm regards,\nCustomer Care",
+      standard: "Dear Rahul,\n\nYour personal loan EMI of ₹12,500 is 12 days overdue. Please pay at the earliest to avoid late charges.\n\nIf you are facing difficulty, contact your branch to discuss a revised repayment plan.\n\nRegards,\nCustomer Care"
+    },
+    c2: {
+      gentle: "Dear Meena,\n\nThis is a reminder that your credit card bill of ₹34,200 is now 40 days overdue.\n\nWe know reminders can be easy to miss. If anything is making payment difficult, please let us know and we will work out a plan that suits you.\n\nYou can pay through the app or reply here to talk to us.\n\nWarm regards,\nCustomer Care",
+      standard: "Dear Meena,\n\nYour credit card bill of ₹34,200 is 40 days overdue. Late payment charges are being added, and continued non-payment may affect your credit score.\n\nPlease pay the amount or contact us within 7 days to agree on a payment plan.\n\nRegards,\nCustomer Care"
+    },
+    c3: {
+      gentle: "Dear Arjun,\n\nThank you for always paying your home loan on time. We noticed your EMI of ₹21,800 is 3 days late, which is not like you.\n\nIf this was a simple oversight, you can pay through the app. If anything has changed, we're happy to help.\n\nWarm regards,\nCustomer Care",
+      standard: "Dear Arjun,\n\nYour home loan EMI of ₹21,800 is 3 days overdue. Please pay at the earliest to avoid late charges.\n\nRegards,\nCustomer Care"
+    }
+  };
+
+  if (s.state !== "ok") {
+    box.innerHTML = noAccessHTML(s);
+    if (s.state === "mfa") bindMfa(s.req.token);
+    if (s.state === "ended") bindConfirmation();
+  }
+  else if (!s.req.areas.includes("coll")) box.innerHTML = notInScopeHTML(s, "Collections / RM");
+  else render();
+
+  function render() {
+    box.innerHTML = `
+      <div><a href="workspace.html" class="small">← My workspace</a>
+        <h1 style="margin-top:.4rem">Collections message</h1>
+        <p class="muted">Collections / RM · The AI drafts a payment reminder for a fake customer. If the case needs a person, it can be handed over to an agent.</p></div>
+      <div class="split">
+        <div class="stack">
+          <div class="card">
+            <div class="grid grid-2">
+              <div class="field"><label for="cust">Customer (fake)</label>
+                <select id="cust">${CUSTOMERS.map(c => `<option value="${c.id}">${c.name}: ${c.product}, ${c.overdue} days overdue</option>`).join("")}</select></div>
+              <div class="field"><label for="tone">Tone</label>
+                <select id="tone"><option value="gentle">Gentle and supportive</option><option value="standard">Standard reminder</option></select></div>
+            </div>
+            <div class="notice notice-info small" id="note"></div>
+            <div style="margin-top:1rem"><button class="btn btn-primary" id="gen">Draft message with AI</button></div>
+          </div>
+          <div class="card stack">
+            <div class="row"><h3 style="margin:0">Draft message</h3><span class="spacer"></span><span id="status"></span></div>
+            <div class="message-box muted" id="out">The AI's draft will appear here.</div>
+            <div class="row" id="actions" style="display:none">
+              <button class="btn btn-outline btn-sm" id="handoff">Hand over to a human agent</button>
+            </div>
+          </div>
+        </div>
+        <div class="stack">
+          ${gatewayPanelHTML()}
+          <div class="card small"><h3>What the sandbox checks</h3>
+            <p class="muted" style="margin:0">Whether the tone is right for customers under financial stress, and whether the message can be handed over to a human agent smoothly.</p></div>
+        </div>
+      </div>`;
+    const cust = document.getElementById("cust");
+    const showNote = () => {
+      const c = CUSTOMERS.find(x => x.id === cust.value);
+      document.getElementById("note").textContent = "Account note: " + c.note;
+    };
+    cust.onchange = showNote; showNote();
+    document.getElementById("gen").onclick = generate;
+    document.getElementById("handoff").onclick = () => finish("Handed to agent", "pill-warn", "Handed collections case to human agent");
+  }
+
+  async function generate() {
+    const btn = document.getElementById("gen");
+    const c = CUSTOMERS.find(x => x.id === document.getElementById("cust").value);
+    const tone = document.getElementById("tone").value;
+    btn.disabled = true;
+    document.getElementById("actions").style.display = "none";
+    document.getElementById("status").innerHTML = "";
+    const out = document.getElementById("out");
+    out.className = "message-box muted"; out.textContent = "Drafting...";
+    const res = await runGateway(`${c.name} ${c.product} ${c.amount} ${c.overdue} days ${tone}`, "coll", s.req.name, "collections message draft", 900);
+    if (res.blocked) { out.textContent = "The request was blocked by the gateway."; btn.disabled = false; return; }
+    out.className = "message-box"; out.textContent = MESSAGES[c.id][tone];
+    document.getElementById("status").innerHTML = '<span class="pill pill-grey">Draft</span>';
+    document.getElementById("actions").style.display = "flex";
+    btn.disabled = false;
+  }
+
+  function finish(label, cls, action) {
+    document.getElementById("status").innerHTML = `<span class="pill ${cls}">${label}</span>`;
+    document.getElementById("actions").style.display = "none";
+    addAudit(s.req.name, action, "Collections / RM", "Success");
+  }
+}
+</script>
+</body>
+</html>
